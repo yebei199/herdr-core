@@ -460,7 +460,8 @@ impl Core {
         }
         // Display changes can notify an idle program, even without a resize or output.
         // In order behind a viewer's image answer; only output begins a wait.
-        let (replies, _) = relays.entry(id).or_default().take_replies(screen, answering);
+        let relay = relays.entry(id).or_default();
+        let (replies, _) = relay.take_replies(screen, answering);
         let replies = ordered_replies(st.gates.entry(id).or_default(), &replies);
         if let Some(link) = st.link(id) {
             link.input(id, &replies);
