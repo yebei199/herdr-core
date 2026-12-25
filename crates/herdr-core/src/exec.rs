@@ -488,6 +488,7 @@ mod tests {
         })
         .await
         .expect("a marker was left behind");
+        drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -504,6 +505,7 @@ mod tests {
         let (refused, ()) = tokio::join!(start_true(&core, write), meanwhile);
         assert_eq!(refused.err().expect("not started").kind, "unavailable");
         assert_eq!(markers(&core), 0);
+        drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -534,6 +536,7 @@ mod tests {
             let on = remover.recv_timeout(Duration::from_secs(5)).expect("a marker was left behind");
             assert_ne!(on, std::thread::current().id(), "removed on the runtime thread");
             assert_eq!(markers(&core), 0);
+            drop(core);
             std::fs::remove_dir_all(root).unwrap();
         });
     }
@@ -554,6 +557,7 @@ mod tests {
         assert_eq!(markers(&core), 1, "the next core has nothing to sweep by");
         // Nothing ends this tree any more: its ending was dropped.
         tree.child().wait().await.unwrap();
+        drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
