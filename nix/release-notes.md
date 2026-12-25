@@ -18,5 +18,7 @@ herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/her
 
 **Known limits and not verified**
 
-- Adding a machine needs `curl`, `sha256sum` and `tar` with gzip on `PATH`; nixpkgs' build brings its own. It was not tried with this build.
+- With fish 3.7, an agent started by `-C` itself without job control can stay listed after it exits, in the first shell a new account starts: fish generates completions in the background then, and that child stays in the shell's process group. fish 4.9 does not do this. The status is kept too long, never cleared too early.
+- A build of the same sources on NixOS with fish 4.9.3 was switched to from 0.1.23 and back in an isolated session with 47 terminals; other setups were not tried.
+- Adding a machine needs `curl`, `sha256sum` and `tar` with gzip on `PATH`; nixpkgs' build brings its own. Adding one that already runs hc was tried, installing hc there was not.
 - Only for Linux x86_64. macOS, Windows and other CPUs are not built.
