@@ -1,24 +1,29 @@
-herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus one fix that is still waiting upstream in [#734](https://github.com/herdrdev/herdr-core/pull/734). It calls itself `0.1.23-1`. This is a personal build, not a herdr-core release: once an upstream release has the fix, use that instead.
+herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus a few changes that no upstream release has yet. It calls itself `0.1.23-2`. This is a personal build, not a herdr-core release: once an upstream release has these changes, use that instead.
 
-**Fixed**
+**Changed since 0.1.23-1**
 
-- An agent that exits without clearing its status no longer stays listed when its shell was started with an option that takes a value, such as `fish -i -C "…"` or `bash --rcfile file -i`. Entries left behind before the update clear by themselves within a second or so of the new core starting ([#734](https://github.com/herdrdev/herdr-core/pull/734)).
+- A program that asks to be told its size in-band (mode 2048) gets every new size, in order with its output, also while another window is attached. Before, it could keep an old one. This needs a client that supports it, on a path where every hc is this new. The work is upstream's, by Ogulcan Celik ([`469c7c3`](https://github.com/herdrdev/herdr-core/commit/469c7c30663f08b63f82c1929af21112eeddea74), [`659a754`](https://github.com/herdrdev/herdr-core/commit/659a754703124dea701df9d4a2b9b3852006723f), [`fae26f2`](https://github.com/herdrdev/herdr-core/commit/fae26f209609bd3207b9eae587444d8d175f91eb)).
+- A terminal now keeps its size when the window that set it closes, or when all windows close. Another window that is still open takes over when you focus, resize or type in it. Before, the size changed at once. The `headless` setting now only gives the starting size of a new terminal.
+- Typing should no longer stall while the disk is busy and hc runs commands without a terminal (`hc exec`): they no longer write to the disk on the thread that forwards your keys.
+
+**Also in this build, as in 0.1.23-1**
+
+- An agent that exits without clearing its status no longer stays listed when its shell was started with an option that takes a value, such as `fish -i -C "…"` or `bash --rcfile file -i` ([#734](https://github.com/herdrdev/herdr-core/pull/734)).
 - An agent started from an interactive shell's rc file, or by such an option, keeps its status until it exits ([#420](https://github.com/herdrdev/herdr-core/pull/420), by Danipulok).
-
-**Changed**
-
-- `hc --version`, `hello` and `server.status` say `0.1.23-1`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which does not have the fix.
+- `hc --version`, `hello` and `server.status` say `0.1.23-2`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which has none of these changes.
 
 **Install**
 
 - The archive holds `herdr-core`, `LICENSE`, `THIRD-PARTY-NOTICES` and the agent skill `SKILL.md`. Link `hc` to `herdr-core`. The binary is dynamically linked against glibc and libgcc, for x86_64 Linux.
 - On NixOS, use `autoPatchelfHook` with `stdenv.cc.cc.lib`. The recipe is the flake on the [`nix`](https://github.com/yebei199/herdr-core/tree/nix) branch: nixpkgs' own recipe with this branch's sources.
-- `hc server restart` replaces a running 0.1.23 and keeps its terminals. Going back to 0.1.23 works the same way.
-- Check where it was built: `gh attestation verify herdr-core-0.1.23-1-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
+- `hc server restart` replaces a running 0.1.23 or 0.1.23-1 and keeps its terminals. Going back works the same way.
+- Check where it was built: `gh attestation verify herdr-core-0.1.23-2-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
 
 **Known limits and not verified**
 
 - With fish 3.7, an agent started by `-C` itself without job control can stay listed after it exits, in the first shell a new account starts: fish generates completions in the background then, and that child stays in the shell's process group. fish 4.9 does not do this. The status is kept too long, never cleared too early.
-- A build of the same sources on NixOS with fish 4.9.3 was switched to from 0.1.23 and back in an isolated session with 47 terminals; other setups were not tried.
+- The stall on a busy disk was not measured again with this build.
+- Window sizes were tried with real clients on one machine, with focus reports sent by the test, not by a real terminal window. Two computers were not tried.
+- Machines on different builds were tried with two sessions on one computer: sizes then work as in the older build.
 - Adding a machine needs `curl`, `sha256sum` and `tar` with gzip on `PATH`; nixpkgs' build brings its own. Adding one that already runs hc was tried, installing hc there was not.
 - Only for Linux x86_64. macOS, Windows and other CPUs are not built.
