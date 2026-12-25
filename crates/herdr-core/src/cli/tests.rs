@@ -137,6 +137,9 @@ fn a_wait_prints_what_happened() {
 fn older_compares_versions_as_numbers() {
     assert!(older("hc 0.1.9", "hc 0.2.0") && older("hc 0.2.0", "hc 0.10.0"));
     assert!(!older("hc 0.2.0", "hc 0.2.0") && !older("hc 0.10.0", "hc 0.9.9") && !older("hc dev", "hc 0.2.0"));
+    // A patched build of a release: neither older nor newer than it, and older than the next.
+    assert!(!older("hc 0.1.23-1", "hc 0.1.23") && !older("hc 0.1.23", "hc 0.1.23-1"));
+    assert!(older("hc 0.1.23-1", "hc 0.1.24") && !older("hc 0.1.24", "hc 0.1.23-1"));
 }
 
 #[test]

@@ -1,5 +1,9 @@
 fn main() {
     println!("cargo:rerun-if-changed=../../distribution/macos-Info.plist");
+    // What this build calls itself; releases are still looked up by CARGO_PKG_VERSION.
+    println!("cargo:rerun-if-env-changed=HC_BUILD_SUFFIX");
+    let suffix = std::env::var("HC_BUILD_SUFFIX").unwrap_or_default();
+    println!("cargo:rustc-env=HC_BUILD_VERSION={}{suffix}", std::env::var("CARGO_PKG_VERSION").unwrap());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
