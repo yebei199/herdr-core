@@ -64,7 +64,7 @@ fn a_full_screen_program_that_misses_a_brief_shrink_keeps_its_cells() {
     core.viewer_resize(&conn, channel, 80, 24);
     core.output(&mut core.lock(), id, b"\x1b[2;1Hlate");
     let back = grid(&core, id);
-    std::fs::remove_dir_all(root).unwrap();
+    crate::runtime::tests::remove_root(root);
     assert_eq!((narrow, back), (((80, 24), 80), ((80, 24), 80)));
 }
 
@@ -74,7 +74,7 @@ fn the_grid_of_a_full_screen_program_shrinks_with_its_next_output() {
     core.viewer_resize(&conn, channel, 40, 24);
     core.output(&mut core.lock(), id, b"\x1b[2;1Hnext");
     let after = grid(&core, id);
-    std::fs::remove_dir_all(root).unwrap();
+    crate::runtime::tests::remove_root(root);
     assert_eq!(after, ((40, 24), 40));
 }
 
@@ -87,7 +87,7 @@ fn the_grid_of_a_silent_full_screen_program_shrinks_at_the_deadline() {
     let early = grid(&core, id).0;
     core.settle_silent_grids(&mut core.lock(), now + SILENT_SHRINK_WAIT);
     let late = grid(&core, id).0;
-    std::fs::remove_dir_all(root).unwrap();
+    crate::runtime::tests::remove_root(root);
     assert_eq!([early, late], [(80, 24), (40, 24)]);
 }
 
@@ -102,7 +102,7 @@ fn growing_a_shell_and_programs_with_size_reports_shrink_at_once() {
     core.output(&mut core.lock(), id, b"\x1b[?2048l\x1b[?1049l");
     core.viewer_resize(&conn, channel, 60, 24);
     let shell = grid(&core, id).0;
-    std::fs::remove_dir_all(root).unwrap();
+    crate::runtime::tests::remove_root(root);
     assert_eq!([grown, reported, shell], [(90, 24), (70, 24), (60, 24)]);
 }
 
@@ -170,7 +170,7 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
         }
     });
     drop(core);
-    std::fs::remove_dir_all(root).unwrap();
+    crate::runtime::tests::remove_root(root);
 }
 
 #[test]
