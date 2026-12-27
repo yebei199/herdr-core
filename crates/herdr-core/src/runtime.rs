@@ -4,7 +4,7 @@
 use crate::api::CoreInfo;
 use crate::holder_proto::{self as proto, Exit, Goodbye};
 use crate::paths::Paths;
-use crate::paths::{read_state, write_atomic};
+use crate::paths::read_state;
 use crate::platform::{self, Stream as UnixStream, signal};
 use crate::relay::Relay;
 use crate::terminals::Registry;
@@ -20,6 +20,8 @@ use tokio::sync::{Notify, oneshot};
 mod holder_log;
 mod persistence;
 use persistence::RegistryWriter;
+mod screen_files;
+use screen_files::ScreenFiles;
 
 pub struct Core {
     pub info: CoreInfo,
@@ -44,6 +46,9 @@ pub struct Core {
     save_due: Notify,
     pub(crate) image_due: Notify,
     registry_writer: RegistryWriter,
+    pub(crate) screen_files: Arc<ScreenFiles>,
+    /// Held by the one `doc.set` that is saving: they take turns, off the state lock.
+    pub(crate) doc_saves: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -186,13 +191,16 @@ impl Core {
         let machines = read_state(&paths.state.join("machines.json"))?;
         let peers = read_state(&paths.state.join("peers.json"))?;
         let (jobs, jobs_rx) = tokio::sync::mpsc::unbounded_channel();
+        let screen_files = Arc::new(ScreenFiles::new(paths.state.clone()));
         let core = Arc::new(Core {
             info,
             login_session: platform::login_session(),
             started: Instant::now(),
             stop: Notify::new(),
             restart: Default::default(),
-            registry_writer: RegistryWriter::new(paths.state.join("terminals.json"))?,
+            registry_writer: RegistryWriter::new(paths.state.join("terminals.json"), screen_files.clone())?,
+            screen_files,
+            doc_saves: Default::default(),
             paths,
             state: Mutex::new(State { reg, docs, machines, peers, ..Default::default() }),
             changed: Notify::new(),
@@ -222,16 +230,11 @@ impl Core {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub(crate) fn snapshot_path(&self, id: u32) -> PathBuf {
-        self.paths.state.join("screens").join(format!("{}.snap", crate::terminals::address(id)))
-    }
-
     /// A live terminal's saved screen, read once: a later loss must not bring back an older one.
     pub(crate) fn take_saved_screen(&self, id: u32) -> Option<Screen> {
-        let path = self.snapshot_path(id);
-        let bytes = std::fs::read(&path).ok();
-        let _ = std::fs::remove_file(&path);
-        Screen::restore(&bytes?, self.history_bytes())
+        let bytes = self.screen_files.read(id)?;
+        self.screen_files.forget(id);
+        Screen::restore(&bytes, self.history_bytes())
     }
 
     pub fn save(&self, st: &State) {
@@ -510,7 +513,7 @@ impl Core {
             let saved = if handover {
                 self.take_saved_screen(id)
             } else {
-                let _ = std::fs::remove_file(self.snapshot_path(id));
+                self.screen_files.forget(id);
                 None
             };
             let exact = saved.is_some();
@@ -839,10 +842,8 @@ impl Core {
             v.conn.with(|out| out.finish(v.channel, end.to_string().as_bytes()));
         }
         st.relays.remove(&id);
-        if let Some(snapshot) = st.screens.remove(&id).and_then(|s| s.snapshot())
-            && let Err(e) = write_atomic(&self.snapshot_path(id), &snapshot)
-        {
-            let _ = writeln!(io::stderr(), "core: cannot save screen of {}: {e}", crate::terminals::address(id));
+        if let Some(snapshot) = st.screens.remove(&id).and_then(|s| s.snapshot()) {
+            self.screen_files.save(id, snapshot);
         }
         // `--rm`: gone now, unless its parent is waiting for the exit code.
         let rm = st.reg.terminals.get(&id).is_some_and(|t| {
@@ -866,8 +867,9 @@ impl Core {
     pub fn screen_text(&self, st: &State, id: u32) -> Option<String> {
         match st.screens.get(&id) {
             Some(screen) => Some(screen.plain_text()),
-            None => std::fs::read(self.snapshot_path(id))
-                .ok()
+            None => self
+                .screen_files
+                .read(id)
                 .and_then(|bytes| Screen::restore(&bytes, self.history_bytes()))
                 .map(|s| s.plain_text()),
         }
@@ -878,9 +880,8 @@ impl Core {
         // fell behind must not bring it back.
         let Some(was) = st.reg.terminals.remove(&id) else { return };
         self.emit_from(st, "removed", id, serde_json::json!({}), Some(&was));
-        let _ = std::fs::remove_file(self.snapshot_path(id));
         crate::api::forget_puts(st, |t| t.terminal == id);
-        let _ = std::fs::remove_dir_all(crate::put::dir(&self.paths.state, id));
+        self.screen_files.remove(id);
         self.save(st);
     }
 
@@ -1045,7 +1046,7 @@ impl Core {
                     relay.flush(screen);
                 }
                 if let Some(snapshot) = screen.snapshot() {
-                    let _ = write_atomic(&self.snapshot_path(*id), &snapshot);
+                    self.screen_files.save(*id, snapshot);
                 }
             }
             self.save(&st);
