@@ -1,4 +1,9 @@
-herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus a few changes that no upstream release has yet. It calls itself `0.1.23-4`. This is a personal build, not a herdr-core release: once an upstream release has these changes, use that instead.
+herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus a few changes that no upstream release has yet. It calls itself `0.1.23-5`. This is a personal build, not a herdr-core release: once an upstream release has these changes, use that instead.
+
+**Fixed since 0.1.23-4**
+
+- The right part of a full-screen program such as Claude Code no longer stays blank after its window was narrow for a moment. A program that is busy until the old size is back sees no change and never repaints what the shrink cut off. Its grid now shrinks with its next output, or after 5 silent seconds. With Claude Code frozen while the window went narrow and back, 13 of 13 tries lost the right part before, none of 13 now.
+- Removing a terminal while an older list of terminals is being written no longer leaves out the last screen that list needs.
 
 **Fixed since 0.1.23-3**
 
@@ -18,17 +23,18 @@ herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/her
 
 - An agent that exits without clearing its status no longer stays listed when its shell was started with an option that takes a value, such as `fish -i -C "…"` or `bash --rcfile file -i` ([#734](https://github.com/herdrdev/herdr-core/pull/734)).
 - An agent started from an interactive shell's rc file, or by such an option, keeps its status until it exits ([#420](https://github.com/herdrdev/herdr-core/pull/420), by Danipulok).
-- `hc --version`, `hello` and `server.status` say `0.1.23-4`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which has none of these changes.
+- `hc --version`, `hello` and `server.status` say `0.1.23-5`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which has none of these changes.
 
 **Install**
 
 - The archive holds `herdr-core`, `LICENSE`, `THIRD-PARTY-NOTICES` and the agent skill `SKILL.md`. Link `hc` to `herdr-core`. The binary is dynamically linked against glibc and libgcc, for x86_64 Linux.
 - On NixOS, use `autoPatchelfHook` with `stdenv.cc.cc.lib`. The recipe is the flake on the [`nix`](https://github.com/yebei199/herdr-core/tree/nix) branch: nixpkgs' own recipe with this branch's sources.
 - `hc server restart` replaces a running 0.1.23 or any earlier build of it and keeps its terminals. Going back works the same way.
-- Check where it was built: `gh attestation verify herdr-core-0.1.23-4-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
+- Check where it was built: `gh attestation verify herdr-core-0.1.23-5-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
 
 **Known limits and not verified**
 
+- A program that stays frozen for more than 5 seconds while its window is narrow can still lose the right part once the window is wide again.
 - With fish 3.7, an agent started by `-C` itself without job control can stay listed after it exits, in the first shell a new account starts: fish generates completions in the background then, and that child stays in the shell's process group. fish 4.9 does not do this. The status is kept too long, never cleared too early.
 - The stall was measured with a debug build of this source and an artificially slow sync, not on a disk that was really busy. Reading the screen of a finished terminal still reads the disk on that thread, and so do the lists of machines and of cores that dialed in when they change.
 - Window sizes were tried with real clients on one machine, with focus reports sent by the test, not by a real terminal window. Two computers were not tried.
