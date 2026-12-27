@@ -794,6 +794,13 @@ fn adopting_a_holder_whose_tail_repeats_the_status_announces_nothing() {
     assert!(events.is_empty(), "a replay of what subscribers already heard: {events:?}");
 }
 
+#[cfg(unix)]
+pub(super) fn make_pipe(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
 /// Opening a pipe for writing waits for a reader, like a disk that stalls. The
 /// reader comes by itself after a while, so blocked code fails instead of hanging.
 #[cfg(unix)]
@@ -805,9 +812,7 @@ struct StalledDisk {
 #[cfg(unix)]
 impl StalledDisk {
     fn at(path: PathBuf) -> Self {
-        use std::os::unix::ffi::OsStrExt;
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        make_pipe(&path);
         let (release, released) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let _ = released.recv_timeout(Duration::from_secs(2));

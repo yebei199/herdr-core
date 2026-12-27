@@ -7,9 +7,13 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Screens waiting for a slow disk may take this much memory: six full default
-/// histories. Past it, whoever saves one waits for the disk.
+/// What waits for a slow disk may take this much memory: six full default
+/// histories. Past it, whoever adds to it waits for the disk. The batch being written
+/// comes on top, so twice this at most, besides the entry that goes past it.
 const MAX_WAITING: usize = 32 << 20;
+
+/// Counted for every entry besides its screen, so that removals are bounded too.
+const ENTRY_COST: usize = 128;
 
 /// What the disk should hold of a terminal.
 #[derive(Clone)]
@@ -21,8 +25,8 @@ enum Wanted {
 }
 
 impl Wanted {
-    fn bytes(&self) -> usize {
-        if let Wanted::Screen(bytes) = self { bytes.len() } else { 0 }
+    fn cost(&self) -> usize {
+        ENTRY_COST + if let Wanted::Screen(bytes) = self { bytes.len() } else { 0 }
     }
 }
 
@@ -31,6 +35,24 @@ impl Wanted {
 struct Waiting {
     wanted: BTreeMap<u32, (u64, Wanted)>,
     last: u64,
+    /// The cost of all entries.
+    cost: usize,
+}
+
+impl Waiting {
+    fn add(&mut self, id: u32, wanted: Wanted) {
+        self.last += 1;
+        self.cost += wanted.cost();
+        if let Some((_, replaced)) = self.wanted.insert(id, (self.last, wanted)) {
+            self.cost -= replaced.cost();
+        }
+    }
+
+    fn written(&mut self, id: u32, turn: u64) {
+        if self.wanted.get(&id).is_some_and(|(now, _)| *now == turn) {
+            self.cost -= self.wanted.remove(&id).map_or(0, |(_, wanted)| wanted.cost());
+        }
+    }
 }
 
 pub(crate) struct ScreenFiles {
@@ -53,20 +75,20 @@ impl ScreenFiles {
         self.state.join("screens").join(format!("{}.snap", address(id)))
     }
 
-    /// Returns how many bytes wait now.
-    fn want(&self, id: u32, wanted: Wanted) -> usize {
-        let mut waiting = self.waiting();
-        waiting.last += 1;
-        let turn = waiting.last;
-        waiting.wanted.insert(id, (turn, wanted));
-        waiting.wanted.values().map(|(_, wanted)| wanted.bytes()).sum()
-    }
-
-    /// Like `forget` and `remove`: call with the core lock held and save the registry after it.
-    pub fn save(&self, id: u32, screen: Vec<u8>) {
-        if self.want(id, Wanted::Screen(screen.into())) > MAX_WAITING {
+    /// Call with the core lock held and save the registry after it.
+    fn want(&self, id: u32, wanted: Wanted) {
+        let cost = {
+            let mut waiting = self.waiting();
+            waiting.add(id, wanted);
+            waiting.cost
+        };
+        if cost > MAX_WAITING {
             self.write();
         }
+    }
+
+    pub fn save(&self, id: u32, screen: Vec<u8>) {
+        self.want(id, Wanted::Screen(screen.into()));
     }
 
     pub fn forget(&self, id: u32) {
@@ -88,24 +110,15 @@ impl ScreenFiles {
         }
     }
 
-    /// Writes what waits now, not what comes meanwhile. Waits for the disk.
+    /// Writes what waits now, not what comes meanwhile: the registry written next may need
+    /// a screen that a newer entry already replaces. Waits for the disk.
     pub fn write(&self) {
         let _writing = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        let until = self.waiting().last;
-        loop {
-            let oldest = {
-                let waiting = self.waiting();
-                let oldest =
-                    waiting.wanted.iter().filter(|(_, (turn, _))| *turn <= until).min_by_key(|(_, (turn, _))| *turn);
-                oldest.map(|(id, (turn, wanted))| (*id, *turn, wanted.clone()))
-            };
-            let Some((id, turn, wanted)) = oldest else { return };
+        let batch = self.waiting().wanted.clone();
+        for (id, (turn, wanted)) in batch {
             self.apply(id, &wanted);
-            // Readers got it from memory until now; a newer one stays for its own turn.
-            let mut waiting = self.waiting();
-            if waiting.wanted.get(&id).is_some_and(|(now, _)| *now == turn) {
-                waiting.wanted.remove(&id);
-            }
+            // Readers got it from memory until now; a newer one stays for the next write.
+            self.waiting().written(id, turn);
         }
     }
 
@@ -128,14 +141,43 @@ impl ScreenFiles {
 mod tests {
     use super::*;
 
+    /// The registry being written still names terminal 3, which is removed meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_during_a_write_does_not_take_a_screen_out_of_it() {
+        let state = crate::test_tmp().join(format!("hc-screens-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(state.join("screens")).unwrap();
+        let files = Arc::new(ScreenFiles::new(state.clone()));
+        // Opening either end of a pipe waits for the other one.
+        let pipes = [1, 2].map(|id| files.path(id).with_extension("tmp"));
+        pipes.iter().for_each(|pipe| crate::runtime::tests::make_pipe(pipe));
+        for id in 1..=3 {
+            files.save(id, b"screen".to_vec());
+        }
+        let writer = std::thread::spawn({
+            let files = files.clone();
+            move || files.write()
+        });
+        // The write has begun, and gets no further than the second screen.
+        drop(std::fs::File::open(&pipes[0]).unwrap());
+        files.remove(3);
+        drop(std::fs::File::open(&pipes[1]).unwrap());
+        writer.join().unwrap();
+        let during = (std::fs::read(files.path(3)).ok(), files.read(3));
+        files.write();
+        let after = (files.path(3).exists(), files.waiting().cost);
+        std::fs::remove_dir_all(state).unwrap();
+        assert_eq!((during, after), ((Some(b"screen".to_vec()), None), (false, 0)));
+    }
+
     #[test]
     fn screens_past_the_memory_limit_are_written_by_whoever_saves_them() {
         let state = crate::test_tmp().join(format!("hc-screens-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(state.join("screens")).unwrap();
         let files = ScreenFiles::new(state.clone());
         let waiting = |files: &ScreenFiles| files.waiting().wanted.len();
-        files.save(1, vec![1; MAX_WAITING / 2]);
-        files.save(2, vec![2; MAX_WAITING / 2]);
+        files.save(1, vec![1; MAX_WAITING / 2 - ENTRY_COST]);
+        files.save(2, vec![2; MAX_WAITING / 2 - ENTRY_COST]);
         assert_eq!((waiting(&files), files.path(1).exists()), (2, false));
         files.save(3, vec![3]);
         let written = (waiting(&files), files.path(1).exists(), files.read(3));
