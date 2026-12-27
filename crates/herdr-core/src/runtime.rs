@@ -56,6 +56,9 @@ pub struct State {
     pub reg: Registry,
     pub docs: std::collections::BTreeMap<String, crate::api::DocGetResult>,
     pub screens: HashMap<u32, Screen>,
+    /// Smaller sizes told to full-screen programs. Their grids follow with the next output,
+    /// or at the deadline.
+    pub owed_grids: HashMap<u32, ((u16, u16), tokio::time::Instant)>,
     pub relays: HashMap<u32, Relay>,
     /// One deadline per terminal; image streams replace it instead of spawning timers.
     pub image_deadlines: HashMap<u32, (u64, tokio::time::Instant)>,
@@ -805,6 +808,7 @@ impl Core {
         if !st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
             return;
         }
+        self.settle_grid(st, id);
         let reason = if st.killing.remove(&id) {
             "killed"
         } else if reason == "exited" && st.reg.terminals[&id].keep && exit.code.is_none() && exit.signal.is_some() {
@@ -1040,6 +1044,10 @@ impl Core {
                 .filter(|(id, _)| st.reg.terminals.get(*id).is_some_and(|t| t.is_live()))
                 .filter_map(|(id, gate)| Some((*id, gate.snapshot()?)))
                 .collect();
+            let owed: Vec<u32> = st.owed_grids.keys().copied().collect();
+            for id in owed {
+                self.settle_grid(&mut st, id); // the holder already reports these sizes
+            }
             let State { screens, relays, .. } = &mut *st;
             for (id, screen) in screens.iter_mut() {
                 if let Some(relay) = relays.get_mut(id) {

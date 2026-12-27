@@ -85,6 +85,9 @@ fn rgb(hex: &Option<String>) -> Option<Rgb> {
     Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
+/// How long a full-screen program may stay silent after a shrink before its grid follows.
+const SILENT_SHRINK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct AttachRequest {
     pub observe: bool,
     pub resize_notifications: bool,
@@ -152,7 +155,7 @@ impl Core {
         Ok(channel)
     }
 
-    /// A single runtime task owns image deadlines, including output from holder threads.
+    /// A single runtime task owns image and grid deadlines, including output from holder threads.
     pub async fn expire_image_answers(self: Arc<Self>) {
         loop {
             let next = {
@@ -173,7 +176,9 @@ impl Core {
                         link.input(id, &late);
                     }
                 }
-                st.image_deadlines.values().map(|&(_, at)| at).min()
+                self.settle_silent_grids(&mut st, now);
+                let images = st.image_deadlines.values().map(|&(_, at)| at);
+                images.chain(st.owed_grids.values().map(|&(_, at)| at)).min()
             };
             match next {
                 Some(at) => tokio::select! {
@@ -188,6 +193,7 @@ impl Core {
     /// Program output: through the relay to the screen and every viewer,
     /// then whatever status or title it reported.
     pub fn output(self: &Arc<Self>, st: &mut State, id: u32, bytes: &[u8]) {
+        self.settle_grid(st, id);
         self.resume_output(st, id, bytes, crate::runtime::now_ms());
         st.last_output.insert(id, Instant::now());
         *st.output_seq.entry(id).or_default() += 1;
@@ -463,13 +469,24 @@ impl Core {
         let (cols, rows) = viewers[leader].size;
         // Invalid requested dimensions must not change the actual grid.
         let valid_size = cols > 0 && rows > 0;
-        let (cols, rows) = if valid_size { (cols, rows) } else { screen.size() };
-        let resized = screen.size() != (cols, rows);
+        let grid = screen.size();
+        let told = st.owed_grids.get(&id).map_or(grid, |(size, _)| *size);
+        let (cols, rows) = if valid_size { (cols, rows) } else { told };
+        // Shrinking an alternate screen drops cells for good. A program that is busy until
+        // the old size is back sees no change then and never repaints them, so the grid
+        // shrinks once the program prints, or stays silent for a while. In-band reports
+        // (2048) name every size.
+        let shrinks = cols < grid.0 || rows < grid.1;
+        let later = shrinks && screen.alt_screen() && !screen.dec_mode(2048);
+        let resized = !later && grid != (cols, rows);
         let old_cell = screen.cell_size();
         viewers[leader].display.apply(screen);
         let cell_changed = old_cell != screen.cell_size();
-        if resized {
-            screen.resize(cols, rows);
+        if later {
+            st.owed_grids.insert(id, ((cols, rows), tokio::time::Instant::now() + SILENT_SHRINK_WAIT));
+            self.image_due.notify_one();
+        } else {
+            st.owed_grids.remove(&id);
         }
         let relay = st.relays.entry(id).or_default();
         let negotiated = viewers[leader].size_control;
@@ -481,15 +498,8 @@ impl Core {
             let leads = leader == i;
             let changed = v.leads != leads;
             v.leads = leads;
-            if v.size_control {
-                if resized || changed {
-                    v.conn.with(|out| out.size_marker(v.channel, wire::SIZE_CONTROL, &v.size_notice(cols, rows)));
-                }
-            } else if v.resize_notifications && resized {
-                let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
-                v.repaint_pending = true;
-                v.conn.repaints.store(true, Ordering::SeqCst);
-                v.conn.with(|out| out.repaint(v.channel, wire::RESIZE, &size));
+            if v.size_control && changed && !resized {
+                v.conn.with(|out| out.size_marker(v.channel, wire::SIZE_CONTROL, &v.size_notice(grid.0, grid.1)));
             }
         }
         let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
@@ -497,21 +507,52 @@ impl Core {
         if valid_size {
             rec.sized = true;
         }
+        if told != (cols, rows)
+            && let Some(link) = st.link(id)
+        {
+            link.send(&proto::json_frame(proto::RESIZE, id, &proto::Size { cols, rows }));
+        }
         if resized {
-            rec.cols = cols;
-            rec.rows = rows;
-            if let Some(link) = st.link(id) {
-                link.send(&proto::json_frame(proto::RESIZE, id, &proto::Size { cols, rows }));
-            }
-            if !first_size {
-                self.save_soon();
-            }
-            self.emit(st, "size", id, serde_json::json!({"cols": cols, "rows": rows}));
+            self.resize_grid(st, id, cols, rows);
         }
         if first_size {
             self.save(st);
         }
         self.answer_display_change(st, id, report_geometry);
+    }
+
+    fn settle_silent_grids(&self, st: &mut State, now: tokio::time::Instant) {
+        let due: Vec<u32> = st.owed_grids.iter().filter(|(_, (_, at))| *at <= now).map(|(&id, _)| id).collect();
+        for id in due {
+            self.settle_grid(st, id);
+        }
+    }
+
+    /// The grid follows a size its program was already told.
+    pub(crate) fn settle_grid(&self, st: &mut State, id: u32) {
+        if let Some(((cols, rows), _)) = st.owed_grids.remove(&id) {
+            self.resize_grid(st, id, cols, rows);
+        }
+    }
+
+    fn resize_grid(&self, st: &mut State, id: u32, cols: u16, rows: u16) {
+        let Some(screen) = st.screens.get_mut(&id) else { return };
+        screen.resize(cols, rows);
+        for v in st.viewers.get_mut(&id).into_iter().flatten() {
+            if v.size_control {
+                v.conn.with(|out| out.size_marker(v.channel, wire::SIZE_CONTROL, &v.size_notice(cols, rows)));
+            } else if v.resize_notifications {
+                let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
+                v.repaint_pending = true;
+                v.conn.repaints.store(true, Ordering::SeqCst);
+                v.conn.with(|out| out.repaint(v.channel, wire::RESIZE, &size));
+            }
+        }
+        let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
+        rec.cols = cols;
+        rec.rows = rows;
+        self.save_soon();
+        self.emit(st, "size", id, serde_json::json!({"cols": cols, "rows": rows}));
     }
 
     /// Serialize only the latest grid, when a viewer has credit to receive it.
