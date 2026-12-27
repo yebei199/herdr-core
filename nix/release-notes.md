@@ -1,4 +1,8 @@
-herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus a few changes that no upstream release has yet. It calls itself `0.1.23-3`. This is a personal build, not a herdr-core release: once an upstream release has these changes, use that instead.
+herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/herdrdev/herdr-core/commit/d21484342a1431b018f41e753b328ad049983649) (tag `v0.1.23`) plus a few changes that no upstream release has yet. It calls itself `0.1.23-4`. This is a personal build, not a herdr-core release: once an upstream release has these changes, use that instead.
+
+**Fixed since 0.1.23-3**
+
+- Typing no longer stalls in every terminal while a busy disk takes its time to save a client's layout (`doc.set`: opening, closing, moving or renaming a pane in hc-tui) or the last screen of a terminal that ended. Both used to be written on the thread that forwards your keys. With every sync made to take 2 seconds, the slowest echo went from 2003 ms to under 2 ms.
 
 **Fixed since 0.1.23-2**
 
@@ -14,19 +18,19 @@ herdr-core 0.1.23, built from upstream commit [`d214843`](https://github.com/her
 
 - An agent that exits without clearing its status no longer stays listed when its shell was started with an option that takes a value, such as `fish -i -C "…"` or `bash --rcfile file -i` ([#734](https://github.com/herdrdev/herdr-core/pull/734)).
 - An agent started from an interactive shell's rc file, or by such an option, keeps its status until it exits ([#420](https://github.com/herdrdev/herdr-core/pull/420), by Danipulok).
-- `hc --version`, `hello` and `server.status` say `0.1.23-3`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which has none of these changes.
+- `hc --version`, `hello` and `server.status` say `0.1.23-4`, so an installer can tell this build from the release and restart a running core. Adding a machine still downloads the 0.1.23 release for it, which has none of these changes.
 
 **Install**
 
 - The archive holds `herdr-core`, `LICENSE`, `THIRD-PARTY-NOTICES` and the agent skill `SKILL.md`. Link `hc` to `herdr-core`. The binary is dynamically linked against glibc and libgcc, for x86_64 Linux.
 - On NixOS, use `autoPatchelfHook` with `stdenv.cc.cc.lib`. The recipe is the flake on the [`nix`](https://github.com/yebei199/herdr-core/tree/nix) branch: nixpkgs' own recipe with this branch's sources.
-- `hc server restart` replaces a running 0.1.23, 0.1.23-1 or 0.1.23-2 and keeps its terminals. Going back works the same way.
-- Check where it was built: `gh attestation verify herdr-core-0.1.23-3-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
+- `hc server restart` replaces a running 0.1.23 or any earlier build of it and keeps its terminals. Going back works the same way.
+- Check where it was built: `gh attestation verify herdr-core-0.1.23-4-x86_64-linux-gnu.tar.gz --repo yebei199/herdr-core`.
 
 **Known limits and not verified**
 
 - With fish 3.7, an agent started by `-C` itself without job control can stay listed after it exits, in the first shell a new account starts: fish generates completions in the background then, and that child stays in the shell's process group. fish 4.9 does not do this. The status is kept too long, never cleared too early.
-- The stall on a busy disk was not measured again with this build.
+- The stall was measured with a debug build of this source and an artificially slow sync, not on a disk that was really busy. Reading the screen of a finished terminal still reads the disk on that thread, and so do the lists of machines and of cores that dialed in when they change.
 - Window sizes were tried with real clients on one machine, with focus reports sent by the test, not by a real terminal window. Two computers were not tried.
 - Machines on different builds were tried with two sessions on one computer: sizes then work as in the older build.
 - Adding a machine needs `curl`, `sha256sum` and `tar` with gzip on `PATH`; nixpkgs' build brings its own. Adding one that already runs hc was tried, installing hc there was not.
