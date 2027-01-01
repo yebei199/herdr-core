@@ -4,6 +4,7 @@
 {
   lib,
   runCommand,
+  gitMinimal,
   curl,
   coreutils,
   libarchive,
@@ -18,7 +19,7 @@ assert lib.assertMsg (herdr-core.version == release.version)
   "nixpkgs has herdr-core ${herdr-core.version}, release.json says ${release.version}";
 herdr-core.overrideAttrs (old: {
   version = "${release.version}${suffix}";
-  # Ghostty comes from the release's own source: this branch never changes it.
+  # Ghostty comes from the release's own source; the build patches a copy of it.
   src = runCommand "source" { } ''
     cp -r ${checkout} $out
     chmod -R u+w $out
@@ -27,6 +28,8 @@ herdr-core.overrideAttrs (old: {
   '';
   # Cargo.lock and Ghostty are the release's, so its fetched dependencies fit.
   inherit (herdr-core) cargoDeps zigDeps;
+  # crates/ghostty-vt/build.rs applies its patches with git.
+  nativeBuildInputs = old.nativeBuildInputs ++ [ gitMinimal ];
   env = old.env // {
     HC_BUILD_SUFFIX = suffix;
   };
